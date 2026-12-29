@@ -11,7 +11,7 @@ try {
 [IO.File]::WriteAllText("$PWD/Endpoint.java",'package bg.simeon.jarvis; final class Endpoint {static final String host="'+$Server+'";}')
 function Invoke-BuildTool($executable){ & $executable @args; if($LASTEXITCODE){throw $executable} }
 New-Item -ItemType Directory -Force classes | Out-Null
-Invoke-BuildTool "$j/javac.exe" -encoding UTF-8 --release 8 -classpath $a -d classes ../Main.java ../Commands.java Endpoint.java
+Invoke-BuildTool "$j/javac.exe" -encoding UTF-8 --release 8 -classpath $a -d classes ../Main.java ../Commands.java ../Wake.java ../VoiceService.java Endpoint.java
 Invoke-BuildTool "$j/jar.exe" cf code.jar -C classes .
 Invoke-BuildTool "$j/java.exe" -cp "$b/lib/d8.jar" com.android.tools.r8.D8 --min-api 31 --lib $a code.jar
 Invoke-BuildTool "$b/aapt2.exe" link -I $a --manifest ../AndroidManifest.xml -o base.apk
