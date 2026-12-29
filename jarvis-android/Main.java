@@ -13,9 +13,9 @@ import javax.net.ssl.HttpsURLConnection;
 import java.net.URL;
 import org.json.JSONObject;
 
-public class Main extends Activity implements RecognitionListener {
+public class Main extends Activity {
  LinearLayout layout; EditText code,question; TextView status,answer; CheckBox loop;
- SpeechRecognizer recognizer; MediaPlayer player; volatile boolean active; boolean busy,listening; String key="";
+ MediaPlayer player; volatile boolean active; boolean busy,direct; String key="";
  
  int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  <T extends TextView>T add(T v,String s){
@@ -26,7 +26,7 @@ public class Main extends Activity implements RecognitionListener {
  public void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   ScrollView scroll=new ScrollView(this);layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(18),dp(40),dp(18),dp(48));layout.setBackgroundColor(0xff091720);scroll.addView(layout);setContentView(scroll);
-  add(new TextView(this),"J A R V I S    /    0.3.1").setTextSize(26);
+  add(new TextView(this),"J A R V I S    /    0.4").setTextSize(26);
   status=add(new TextView(this),"Включи Tailscale и въведи кода от J.");
   button("Провери връзката без код",()->{
    if(busy)return;
@@ -40,9 +40,9 @@ public class Main extends Activity implements RecognitionListener {
   code=add(new EditText(this),"");code.setHint("Код за Samsung");code.setInputType(129);code.setSaveEnabled(false);
   button("Свържи лаптопа",()->{if(!busy){silence();paired=false;key=code.getText().toString().trim().toLowerCase(Locale.ROOT);code.setText("");request("pair","");}});
   question=add(new EditText(this),"");question.setHint("Напиши команда");question.setSaveEnabled(false);
-  button("Говори / Спри",()->{if(listening||player!=null||busy){loop.setChecked(false);stopAudio();return;}listen();});
   loop=add(new CheckBox(this),"Слушай отново след гласов отговор");
-  button("Включи „Джарвис“ при заключване",this::background);
+  button("Говори след сигнал • моят глас",()->{direct=true;background();});
+  button("Джарвис • работа при заключване",()->{direct=false;background();});
   button("Спри слушането",this::silence);
   button("Gmail • последни 5 писма",()->{if(!busy)request("inbox","");});
   button("Сподели чернова…",()->{
@@ -57,7 +57,7 @@ public class Main extends Activity implements RecognitionListener {
   add(new TextView(this),"SMS до 0881234567: Здравей • Имейл до test@example.org: Здравей • Плати 20 евро на Иван (само преглед)");
   add(new TextView(this),"Лаптоп: отвори бележника • Запомни купи мляко • Прочети писмата");
   if(b==null)receive(getIntent());
-  add(new TextView(this),"Микрофонът използва разпознаването на Android, което може да праща звук към доставчика. Само режимът „Джарвис“ остава активен след излизане.");
+  add(new TextView(this),"След сигнала говори поне две секунди. Проверявам гласа на лаптопа. За промяна на режима първо спри слушането.");
  }
  void launch(Intent i){try{if(i==null)throw new Exception();startActivity(i);}catch(Exception e){status.setText("Приложението не е достъпно.");}}
 
@@ -105,7 +105,7 @@ public class Main extends Activity implements RecognitionListener {
   return false;
  }
 
- protected void onNewIntent(Intent i){super.onNewIntent(i);receive(i);}
+ protected void onNewIntent(Intent i){super.onNewIntent(i);receive(i);reviewPending();}
  void receive(Intent i){
   if(!Intent.ACTION_SEND.equals(i.getAction())||!"text/plain".equals(i.getType()))return;
   String text=i.getStringExtra(Intent.EXTRA_TEXT);
@@ -136,9 +136,12 @@ public class Main extends Activity implements RecognitionListener {
  }
  byte[] post(String path,String s)throws Exception{return post(path,s,key);}
  static byte[] post(String path,String s,String key)throws Exception{
+  return send(path,s.getBytes("UTF-8"),key);
+ }
+ static byte[] send(String path,byte[] payload,String key)throws Exception{
   HttpsURLConnection c=(HttpsURLConnection)new URL("https://"+Endpoint.host+"/"+path).openConnection();
-  try{c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(60000);c.setDoOutput(true);c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Content-Type","text/plain; charset=utf-8");
-   try(OutputStream out=c.getOutputStream()){out.write(s.getBytes("UTF-8"));}
+  try{c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(60000);c.setDoOutput(true);c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Content-Type",path.equals("owner-voice")?"application/octet-stream":"text/plain; charset=utf-8");
+   try(OutputStream out=c.getOutputStream()){out.write(payload);}
    if(c.getResponseCode()==401)throw new SecurityException();
    try(InputStream in=c.getInputStream()){ByteArrayOutputStream buf=new ByteArrayOutputStream();byte[] a=new byte[8192];int n;while((n=in.read(a))>0){if(buf.size()>12000000)throw new IOException();buf.write(a,0,n);}return buf.toByteArray();}
   }finally{c.disconnect();}
@@ -157,21 +160,21 @@ public class Main extends Activity implements RecognitionListener {
  }
  void background(){
   if(!paired||busy){status.setText("Свържи лаптопа и изчакай отговора.");return;}
-  if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){status.setText("Локално разпознаване не е налично.");return;}
+
   if(checkSelfPermission("android.permission.RECORD_AUDIO")!=0){requestPermissions(new String[]{"android.permission.RECORD_AUDIO"},3);return;}
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},3);return;}
   new AlertDialog.Builder(this).setTitle("Микрофон при заключен екран")
-   .setMessage("Телефонът ще слуша локално до спиране. След „Джарвис“ текстът на въпроса отива до лаптопа. Всеки наблизо може да активира режима и да чуе отговора. Използва батерия.")
+   .setMessage("Кажи „Джарвис“, изчакай сигнала и задай въпрос. След сигнал до 15 секунди звук се изпращат към лаптопа за проверка на гласа. При повторно слушане сигналът звучи и след отговор. Друг човек може да задейства записа или да чуе отговор. Без локално разпознаване започни направо след сигнала. Спри от известието.")
    .setNegativeButton("Отказ",null).setPositiveButton("Включи",(d,w)->{
-    loop.setChecked(false);stopAudio();
-    try{startForegroundService(new Intent(this,VoiceService.class).putExtra("session",key));status.setText("Следи известието за микрофона.");}
+    boolean repeat=loop.isChecked();loop.setChecked(false);stopAudio();
+    try{startForegroundService(new Intent(this,VoiceService.class).putExtra("direct",direct).putExtra("repeat",repeat).putExtra("session",key));status.setText("Следи известието за микрофона.");}
     catch(RuntimeException e){status.setText("Неуспешен старт на микрофона.");}
    }).show();
  }
  public void onRequestPermissionsResult(int n,String[] p,int[] g){
   super.onRequestPermissionsResult(n,p,g);
   if(g.length==0||g[0]!=0){status.setText("Разрешението е отказано.");return;}
-  if(n==3)background();else if(n==1)question.post(this::listen);
+  if(n==3)background();
  }
  String response(String path,JSONObject r)throws Exception{
   if(path.equals("pair")){
@@ -199,28 +202,20 @@ public class Main extends Activity implements RecognitionListener {
     if(path.equals("ask")&&active&&!value.contains("```")){
      byte[] wav=post("speech",value);File f=File.createTempFile("voice",".wav",getCacheDir());
      try(FileOutputStream out=new FileOutputStream(f)){out.write(wav);}
-     runOnUiThread(()->{try{if(active&&speak){player=new MediaPlayer();player.setDataSource(f.getPath());player.prepare();player.setOnCompletionListener(p->{stopAudio();if(loop.isChecked())listen();});player.start();}}catch(Exception e){stopAudio();}finally{f.delete();}});
+     runOnUiThread(()->{try{if(active&&speak){player=new MediaPlayer();player.setDataSource(f.getPath());player.prepare();player.setOnCompletionListener(p->{stopAudio();});player.start();}}catch(Exception e){stopAudio();}finally{f.delete();}});
     }
    }catch(Exception e){runOnUiThread(()->{if(e instanceof SecurityException){paired=false;key="";status.setText("Провери кода от J.");}else if(path.equals("inbox"))status.setText("Провери връзката с Gmail от меню J на лаптопа.");else status.setText("Грешка при връзката или гласа. Провери Tailscale и Jarvis Mobile.");});}
    finally{runOnUiThread(()->busy=false);}
   }).start();
  }
+ static volatile boolean visible;
  boolean speak;
- void stopAudio(){speak=false;if(player!=null){player.release();player=null;}if(listening){listening=false;recognizer.cancel();}status.setText("Готово");}
- protected void onResume(){super.onResume();active=true;
-  if(VoiceService.pending!=null){question.setText(VoiceService.pending);VoiceService.pending=null;status.setText("Провери командата преди изпълнение.");}}
- protected void onPause(){active=false;loop.setChecked(false);stopAudio();super.onPause();}
- protected void onDestroy(){if(recognizer!=null)recognizer.destroy();super.onDestroy();}
- void listen(){
-  if(!active||busy||listening)return;
-  stopService(new Intent(this,VoiceService.class));
-  if(checkSelfPermission("android.permission.RECORD_AUDIO")!=0){requestPermissions(new String[]{"android.permission.RECORD_AUDIO"},1);return;}
-  if(!SpeechRecognizer.isRecognitionAvailable(this)){status.setText("Няма разпознаване на реч.");return;}
-  if(recognizer==null){recognizer=SpeechRecognizer.createSpeechRecognizer(this);recognizer.setRecognitionListener(this);}
-  listening=true;status.setText("Слушам…");
-  recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"bg-BG").putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,"free_form").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true));
+ void stopAudio(){speak=false;if(player!=null){player.release();player=null;}status.setText("Готово");}
+ void reviewPending(){
+  if(VoiceService.pending!=null){question.setText(VoiceService.pending);VoiceService.pending=null;status.setText("Провери командата преди изпълнение.");}
  }
- public void onResults(Bundle b){if(!active||!listening)return;listening=false;ArrayList<String> words=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(words!=null&&!words.isEmpty())command(words.get(0));}
- public void onError(int n){if(listening){listening=false;status.setText("Грешка при слушане "+n+". Натисни „Говори“ отново.");}}
- public void onReadyForSpeech(Bundle b){} public void onBeginningOfSpeech(){} public void onRmsChanged(float f){} public void onBufferReceived(byte[] a){} public void onEndOfSpeech(){} public void onPartialResults(Bundle b){} public void onEvent(int n,Bundle b){}
+ public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&question!=null)reviewPending();}
+ protected void onResume(){super.onResume();active=true;visible=true;
+  reviewPending();}
+ protected void onPause(){visible=false;active=false;stopAudio();super.onPause();}
 }

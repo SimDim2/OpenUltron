@@ -12,7 +12,7 @@ public final class VoiceService extends Service implements RecognitionListener {
  static final String CHANNEL="jarvis_voice", STOP="stop";
  static final int ID=31;
  final Handler handler=new Handler(Looper.getMainLooper());
- final Wake wake=new Wake();
+ boolean repeat; ToneGenerator tone;
  SpeechRecognizer mic;
  MediaPlayer player;
  volatile boolean running; boolean processing;
@@ -43,9 +43,13 @@ public final class VoiceService extends Service implements RecognitionListener {
    state="Кажи „Джарвис“";
    startForeground(ID,notice(state),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
    running=true;
-   mic=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
-   mic.setRecognitionListener(this);
-   listen();
+   repeat=i.getBooleanExtra("repeat",false);
+   tone=new ToneGenerator(AudioManager.STREAM_MUSIC,65);
+   if(!i.getBooleanExtra("direct",false)&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){
+    mic=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+    mic.setRecognitionListener(this);
+    listen();
+   }else capture();
   }catch(RuntimeException ex){finish("Локалният гласов режим е недостъпен.");}
   return START_NOT_STICKY;
  }
@@ -55,6 +59,7 @@ public final class VoiceService extends Service implements RecognitionListener {
  }
  void listen(){
   if(!running||processing)return;
+  if(mic==null){finish("Гласовият разговор приключи.");return;}
   try{
    mic.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"bg-BG")
@@ -75,6 +80,7 @@ public final class VoiceService extends Service implements RecognitionListener {
  public void onDestroy(){
   running=false;handler.removeCallbacksAndMessages(null);
   if(mic!=null)mic.destroy();
+  if(tone!=null)tone.release();
   if(player!=null)player.release();
   key=null;super.onDestroy();
  }
@@ -83,23 +89,79 @@ public final class VoiceService extends Service implements RecognitionListener {
   failures=0;
   ArrayList<String> words=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
   if(words==null||words.isEmpty()){next(500);return;}
-  String s=wake.parse(words.get(0),SystemClock.elapsedRealtime());
-  if(s==null){update("Кажи „Джарвис“");next(300);return;}
-  if(s.isEmpty()){update("Слушам за въпрос…");next(250);return;}
-  if(Wake.stop(s)){finish("Слушането е спряно");return;}
-  if(s.matches("(?iu)^(лаптоп|отвори|набери|вайбър|вайбер|viber|смс|sms|имейл|плати|преведи|изпрати|направи превод|запиши|запомни|прочети|покажи).*")){
-   pending=s;finish("Отвори Jarvis и прегледай командата.");return;
-  }
-  processing=true;update("Обработвам въпроса…");
-  final String session=key;
-  new Thread(()->{
-   try{
-    String a=new JSONObject(new String(Main.post("ask",s,session),"UTF-8")).getString("answer");
-    if(!running)return;
-    byte[] audio=Main.post("speech",a,session);
-    handler.post(()->play(audio));
-   }catch(Exception e){handler.post(()->{if(running)finish("Провери кода, Tailscale и връзката с Jarvis.");});}
-  }).start();
+  if(!Wake.NAME.matcher(words.get(0)).find()){next(450);return;}
+  capture();
+ }
+ void capture(){
+  if(!running)return;
+  processing=true;
+  update("След сигнала говори поне две секунди");
+  handler.postDelayed(()->{
+   if(!running)return;
+   if(!tone.startTone(ToneGenerator.TONE_PROP_BEEP,140)){finish("Няма сигнал.");return;}
+   handler.postDelayed(()->{if(running)new Thread(this::verify).start();},210);
+  },400);
+ }
+ byte[] record()throws IOException {
+  int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+  if(min<0)throw new IOException();
+  AudioRecord r=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+   AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,6400));
+  try{
+   r.startRecording();
+   byte[] frame=new byte[640];
+   ByteArrayOutputStream data=new ByteArrayOutputStream();
+   int voiced=0,quiet=0;
+   for(int i=0;running&&i<750;i++){
+    int n=r.read(frame,0,frame.length);
+    if(n!=640)throw new IOException();
+    data.write(frame,0,n);
+    long energy=0;
+    for(int j=0;j<n;j+=2){
+     int v=(frame[j]&255)|(frame[j+1]<<8);
+     energy+=(long)v*v;
+    }
+    if(energy>320L*270*270){voiced++;quiet=0;}else quiet++;
+    if(voiced>=8&&quiet>=48)break;
+    if(i>225&&voiced<8)return null;
+   }
+   return voiced>=8?data.toByteArray():null;
+  }finally{r.release();}
+ }
+ void idle(String reason){
+  if(!running)return;
+  if(mic==null){finish(reason);return;}
+  update(reason+" • Кажи „Джарвис“");next(650);
+ }
+ void verify(){
+  String session=key;
+  try{
+   byte[] data=record();
+   if(!running)return;
+   if(data==null){handler.post(()->idle("Няма реч"));return;}
+   handler.post(()->update("Сравнявам гласа на лаптопа…"));
+   JSONObject r=new JSONObject(new String(Main.send("owner-voice",data,session),"UTF-8"));
+   if(!running)return;
+   if(!"verified".equals(r.optString("status"))){
+    handler.post(()->idle("Гласът не е потвърден"));return;
+   }
+   String s=r.getString("text").trim();
+   if(s.isEmpty()){handler.post(()->idle("Повтори въпроса"));return;}
+   if(Wake.stop(s)){handler.post(()->finish("Слушането е спряно"));return;}
+   if(Wake.review(s)){
+    handler.post(()->{if(running){pending=s;
+     if(Main.visible&&!getSystemService(KeyguardManager.class).isDeviceLocked()){
+      startActivity(new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+     }
+     finish("Отвори Jarvis и прегледай командата.");}});return;
+   }
+   if(!running)return;
+   handler.post(()->update("Гласът съвпада • обработвам въпроса"));
+   String a=new JSONObject(new String(Main.post("ask",s,session),"UTF-8")).getString("answer");
+   if(!running)return;
+   byte[] audio=Main.post("speech",a,session);
+   handler.post(()->play(audio));
+  }catch(Exception e){handler.post(()->{if(running)finish("Провери микрофона, Tailscale и кода на Jarvis.");});}
  }
  void play(byte[] data){
   if(!running)return;
@@ -108,7 +170,7 @@ public final class VoiceService extends Service implements RecognitionListener {
    f=File.createTempFile("reply",".wav",getCacheDir());
    try(FileOutputStream o=new FileOutputStream(f)){o.write(data);}
    player=new MediaPlayer();player.setDataSource(f.getPath());player.prepare();
-   player.setOnCompletionListener(p->{p.release();player=null;update("Кажи „Джарвис“");next(650);});
+   player.setOnCompletionListener(p->{p.release();player=null;if(repeat)capture();else idle("Готово");});
    player.setOnErrorListener((p,a,b)->{finish("Грешка при възпроизвеждане");return true;});
    player.start();
   }catch(Exception e){finish("Грешка при гласовия отговор");}finally{if(f!=null)f.delete();}
@@ -116,7 +178,7 @@ public final class VoiceService extends Service implements RecognitionListener {
  public void onError(int n){
   if(!running||processing)return;
   if(n==6||n==7){next(650);return;}
-  if(n==12||n==13){finish("Няма наличен локален модел за български.");return;}
+  if(n==12||n==13){mic.destroy();mic=null;capture();return;}
   if(n==9||++failures>=3){finish("Гласов режим спрян. Грешка "+n);return;}
   next(1500L*failures);
  }

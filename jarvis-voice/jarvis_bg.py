@@ -17,18 +17,18 @@ def speak(text):
   return np.concatenate([c.audio_float_array for c in chunks]),chunks[0].sample_rate
 def cinematic(x,sr):
  from scipy.signal import butter,sosfilt,resample_poly
- # Lower pitch by 1.65 semitones, retaining a natural speaking rhythm.
- y=resample_poly(x,11,10)
+ # Lower pitch by 0.59 semitones, retaining a natural speaking rhythm.
+ y=resample_poly(x,28,27)
  def band(f,kind):
   return sosfilt(butter(2,f,btype=kind,fs=sr,output="sos"),y)
- y=band(67,"highpass")
+ y=band(88,"highpass")
  body=band([90,235],"bandpass")
  clarity=band([1750,3700],"bandpass")
- y=y+0.29*body+0.16*clarity
+ y=y-0.18*body+0.19*clarity
  # Subtle parallel saturation. Clamp drive on quiet inputs.
  peak=max(float(np.max(np.abs(y))),0.08)
  y=y/peak
- y=0.81*y+0.19*np.tanh(2.6*y)
+ y=0.94*y+0.06*np.tanh(2.1*y)
  return y*min(0.94/max(float(np.max(np.abs(y))),1e-6),peak*1.35)
 
 def wav(text):

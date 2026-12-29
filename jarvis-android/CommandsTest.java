@@ -20,6 +20,10 @@ public class CommandsTest {
   assert "notes".equals(Commands.desktop("Лаптоп: отвори бележника"));
   assert "calc".equals(Commands.desktop("Отвори на лаптопа калкулатора."));
   assert Commands.desktop("Лаптоп: отвори cmd")==null;
-  System.out.println("18 checks passed");
+  assert Wake.review("Плати 20 евро на Иван");
+  assert Wake.review("Прочети писмата");
+  assert Wake.review("Създай проект: a");
+  assert !Wake.review("Колко е часът?");
+  System.out.println("22 checks passed");
  }
 }
