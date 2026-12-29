@@ -30,7 +30,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             a.handle("/project fail")
             await a.active
             self.assertFalse(list(a.ROOT.rglob("*.py")))
-            self.assertIn("два опита",a.handle("моите проекти"))
+            self.assertIn("три опита",a.handle("моите проекти"))
     async def test_revision(self):
         with patch.object(a,"generate",side_effect=[GOOD,dict(GOOD,code="def inc(x): return x+2")]) as m:
             a.handle("Създай проект тест")
@@ -41,6 +41,20 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(m.call_args.args[1],GOOD["code"])
             self.assertNotEqual(ref,a.active.get_name())
             self.assertIn(GOOD["code"],a.handle("покажи код "+ref))
+    async def test_transport(self):
+        with patch.object(a,"generate",side_effect=[a.httpx.ConnectError("offline"),GOOD]) as m, patch.object(a.asyncio,"sleep"):
+            a.handle("Създай проект тест")
+            await a.active
+            self.assertEqual(m.call_count,2)
+            self.assertIn("Готово",a.handle("моите проекти"))
+    async def test_denied(self):
+        r=a.httpx.Response(403,request=a.httpx.Request("POST","http://localhost"))
+        with patch.object(a,"generate",side_effect=a.httpx.HTTPStatusError("denied",request=r.request,response=r)) as m:
+            a.handle("Създай проект тест")
+            await a.active
+            self.assertEqual(m.call_count,1)
+    async def test_mode(self):
+        self.assertIn("три опита",a.handle("Режим на работа?"))
     async def test_timeout(self):
         with patch.object(a,"generate",side_effect=TimeoutError):
             a.handle("Създай проект тест")

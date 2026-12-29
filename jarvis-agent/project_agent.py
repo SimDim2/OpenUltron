@@ -48,13 +48,22 @@ async def generate(spec, prior="", error=""):
 
 async def build(folder, spec, prior):
     problem = ""
-    for attempt in range(2):
+    for attempt in range(3):
         data = None
         try:
             data = await generate(spec, prior, problem)
             validate(data)
+        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (408,429,500,502,503,504):
+                raise
+            if attempt == 2:
+                raise
+            await asyncio.sleep(2**attempt)
+            continue
         except (ValueError, SyntaxError, RecursionError, TypeError) as exc:
             problem = str(exc)
+            if attempt == 1:
+                problem += " Simplify the implementation and tests. Preserve requested behavior."
             if isinstance(data, dict) and isinstance(data.get("code"), str):
                 prior = data["code"]
             continue
@@ -62,7 +71,7 @@ async def build(folder, spec, prior):
             with (folder / name).open("x", encoding="utf-8") as f:
                 f.write(data[field])
         return "Готово. Синтаксисът е проверен. Тестовете не са изпълнявани."
-    return "Проверката не мина след два опита. Опитай с по-кратка задача."
+    return "Проверката не мина след три опита. Опитай с по-кратка задача."
 
 async def worker(folder, spec, prior):
     try:
@@ -92,6 +101,9 @@ def describe(p):
 def handle(text):
     global active
     text = text.strip().rstrip(".!?")
+    if text.lower() in ("режим","режим на работа","/mode"):
+        return ("Локален режим. До три опита за Python проект при временна грешка или невалиден резултат. "
+                "Проверявам синтаксиса, без да изпълнявам кода. За външни действия и разходи искам потвърждение.")
     if text.lower() in ("помощ проекти","/projects"):
         return HELP
     if text.lower()=="моите проекти":
