@@ -26,8 +26,17 @@ public class Main extends Activity implements RecognitionListener {
  public void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   ScrollView scroll=new ScrollView(this);layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(18),dp(40),dp(18),dp(48));layout.setBackgroundColor(0xff091720);scroll.addView(layout);setContentView(scroll);
-  add(new TextView(this),"J A R V I S    /    03").setTextSize(26);
+  add(new TextView(this),"J A R V I S    /    0.3.1").setTextSize(26);
   status=add(new TextView(this),"Включи Tailscale и въведи кода от J.");
+  button("Провери връзката без код",()->{
+   if(busy)return;
+   busy=true;
+   status.setText("Проверявам адреса на Jarvis Mobile…");
+   new Thread(()->{
+    String message=ConnectionCheck.run(Endpoint.host);
+    runOnUiThread(()->{busy=false;if(!isDestroyed())status.setText(message);});
+   }).start();
+  });
   code=add(new EditText(this),"");code.setHint("Код за Samsung");code.setInputType(129);code.setSaveEnabled(false);
   button("Свържи лаптопа",()->{if(!busy){silence();paired=false;key=code.getText().toString().trim().toLowerCase(Locale.ROOT);code.setText("");request("pair","");}});
   question=add(new EditText(this),"");question.setHint("Напиши команда");question.setSaveEnabled(false);
